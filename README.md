@@ -14,13 +14,13 @@ https://github.com/summer-sea/dsh-web-fast
 
 or `dsh plugin --profile desktop add github:summer-sea/dsh-web-fast`.
 
-Requires Node.js, Git, pnpm, and the globally installed `@deepseek-ai/dsh` CLI.
+Requires Node.js, Git and pnpm for plugin installation. At runtime it auto-discovers either a global `@deepseek-ai/dsh` CLI or the official DSH Desktop bundle (`DeepSeek Harness.exe` + its `app.asar` embedded CLI), so no extra global CLI install is needed.
 
 ## Constraints
 
 - No scheduled tasks, no firewall rules, no boot auto-start.
 - Panel HTTP routes are loopback-only + same-origin.
-- Windows spawns `node.exe …\@deepseek-ai\dsh\lib\bin.js web` directly (never `dsh.cmd`) to avoid `spawn EINVAL`.
+- Windows spawns the official CLI directly (never `dsh.cmd`) to avoid `spawn EINVAL`: global `node.exe …\@deepseek-ai\dsh\lib\bin.js web`, or Desktop-bundled `DeepSeek Harness.exe --expose-internals …\dsh-desktop-host\lib\cli.js web` with `ELECTRON_RUN_AS_NODE=1`.
 - Closing DSH Desktop does not stop the WebUI; uninstalling/disabling this plugin does.
 
 ## License

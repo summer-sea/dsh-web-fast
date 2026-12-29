@@ -4,8 +4,11 @@
  * Design constraints (do not relax):
  *   - No scheduled tasks, no firewall rules, no auto-start on boot.
  *   - Loopback + same-origin fence on all panel routes.
- *   - Windows: spawn node.exe + @deepseek-ai/dsh/lib/bin.js directly (never
- *     dsh.cmd) to avoid Node's CVE-2024-27980 spawn EINVAL.
+ *   - Windows: spawn the official CLI without going through dsh.cmd, to avoid
+ *     Node's CVE-2024-27980 spawn EINVAL. Prefers a global npm install
+ *     (node.exe + @deepseek-ai/dsh/lib/bin.js); falls back to the official
+ *     Desktop bundle (DeepSeek Harness.exe with ELECTRON_RUN_AS_NODE=1 and
+ *     app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js).
  *   - Uninstalling / disabling this plugin stops the WebUI it launched and
  *     releases the port (synchronous best-effort kill in dispose).
  */
@@ -190,7 +193,13 @@ function findNodeBinary() {
   throw new Error('找不到 node.exe；请安装 Node.js MSI 安装器并确保在 Program Files\\nodejs');
 }
 
-function findDshBinJs() {
+const DESKTOP_APP = 'DeepSeek Harness';
+const DESKTOP_CLI_REL = path.join(
+  'resources', 'app.asar', 'dsh', 'node_modules',
+  '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js',
+);
+
+function findDshBinJs(tried = []) {
   const env = process.env;
   const roots = [
     path.join(env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node_modules'),
@@ -200,12 +209,34 @@ function findDshBinJs() {
   ].filter(Boolean);
   for (const root of roots) {
     const candidate = path.join(root, '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+    tried.push(candidate);
     try { if (fs.existsSync(candidate)) return candidate; } catch { /* ignore */ }
   }
-  throw new Error('找不到 @deepseek-ai/dsh/lib/bin.js；请确认已全局安装 dsh CLI');
+  return null;
 }
 
-export function buildCommand(cfg) {
+/** Official Desktop installer layout: DeepSeek Harness.exe + app.asar embedded CLI. */
+function findDesktopCli(tried = []) {
+  if (process.platform !== 'win32') return null;
+  const env = process.env;
+  const bases = [
+    path.join(env.LOCALAPPDATA || '', 'Programs', DESKTOP_APP),
+    path.join(env.ProgramFiles || 'C:\\Program Files', DESKTOP_APP),
+    path.join(env['ProgramFiles(x86)'] || '', DESKTOP_APP),
+  ].filter(Boolean);
+  for (const base of bases) {
+    const exe = path.join(base, `${DESKTOP_APP}.exe`);
+    const cliJs = path.join(base, DESKTOP_CLI_REL);
+    tried.push(cliJs);
+    try {
+      if (fs.existsSync(exe) && fs.existsSync(cliJs)) return { exe, cliJs };
+    } catch { /* ignore */ }
+  }
+  return null;
+}
+
+/** Returns { argv, env, mode } for spawning `dsh web` without any .cmd shim. */
+export function buildLaunch(cfg) {
   const host = String(cfg.bindHost ?? '').trim();
   const port = Number(cfg.port);
   if (!isIPv4Literal(host) || isWildcardHost(host)) {
@@ -214,11 +245,39 @@ export function buildCommand(cfg) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('端口必须是 1–65535 之间的整数');
   }
-  return [findNodeBinary(), findDshBinJs(), 'web', '--no-open', '--host', host, '--port', String(port)];
+  const args = ['web', '--no-open', '--host', host, '--port', String(port)];
+  const tried = [];
+
+  // 1) Global npm install of @deepseek-ai/dsh (plain node.exe + bin.js).
+  const binJs = findDshBinJs(tried);
+  if (binJs) {
+    return { argv: [findNodeBinary(), binJs, ...args], env: {}, mode: 'global-cli' };
+  }
+
+  // 2) Official Desktop bundle: run Electron itself as Node to read app.asar.
+  //    This is what resources/runtime/cli/bin/dsh.cmd does, minus the .cmd hop.
+  const desktop = findDesktopCli(tried);
+  if (desktop) {
+    return {
+      argv: [desktop.exe, '--expose-internals', desktop.cliJs, ...args],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      mode: 'desktop-cli',
+    };
+  }
+
+  throw new Error(
+    `找不到可用的 dsh web CLI（已探测 ${tried.join('；')}）；请确认已安装官方 DSH 桌面端或全局安装 @deepseek-ai/dsh`,
+  );
+}
+
+export function buildCommand(cfg) {
+  return buildLaunch(cfg).argv;
 }
 
 function cleanEnv() {
   const env = process.env;
+  // ELECTRON_RUN_AS_NODE is intentionally excluded: only buildLaunch() sets it,
+  // and only when spawning the desktop-bundled CLI.
   const keep = [
     'PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR',
     'TEMP', 'TMP', 'DSH_HOME', 'LANG', 'TERM', 'COMSPEC', 'PATHEXT', 'NUMBER_OF_PROCESSORS',
@@ -254,6 +313,19 @@ export function looksLikeDshWeb(cmd) {
     return /\/@deepseek-ai\/dsh\/lib\/bin\.(js|cjs|mjs)$/.test(norm);
   });
   if (hasBinJs) return true;
+  // Official Desktop bundle: DeepSeek Harness.exe --expose-internals
+  // <app.asar>/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js web ...
+  const hasDesktopCli = clean.some((t) => {
+    const norm = t.replace(/\\/g, '/').toLowerCase();
+    return /\/@deepseek-ai\/dsh-desktop-host\/lib\/cli\.(js|cjs|mjs)$/.test(norm);
+  });
+  if (hasDesktopCli) {
+    const hasHostExe = clean.some((t) => {
+      const base = path.basename(t.replace(/\\/g, '/')).toLowerCase();
+      return base === 'deepseek harness.exe';
+    });
+    if (hasHostExe && clean.includes('--expose-internals')) return true;
+  }
   const hasDshExe = clean.some((t) => {
     const base = path.basename(t.replace(/\\/g, '/')).toLowerCase();
     return ['dsh', 'dsh.cmd', 'dsh.exe', 'dsh.ps1', 'dsh.bat', 'dsh.js', 'dsh.cjs', 'dsh.mjs'].includes(base);
@@ -368,14 +440,15 @@ function appendLogSeparator(host, port) {
 // ---------------------------------------------------------------------------
 
 async function startWeb(cfg, options = {}) {
-  let cmd;
+  let launch;
   try {
-    cmd = buildCommand(cfg);
+    launch = buildLaunch(cfg);
   } catch (e) {
     const detail = e?.message ?? String(e);
     logPlugin(`启动失败（命令构造）: ${detail}`);
     return { action: 'start', ok: false, state: 'failed', reason: 'bad-config', detail };
   }
+  const cmd = launch.argv;
 
   const host = cfg.bindHost;
   const port = cfg.port;
@@ -424,7 +497,7 @@ async function startWeb(cfg, options = {}) {
       detached: true,
       windowsHide: true,
       stdio: ['ignore', fd, fd],
-      env: cleanEnv(),
+      env: { ...cleanEnv(), ...launch.env },
       cwd: os.homedir(),
     });
   } catch (e) {

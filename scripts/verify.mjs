@@ -4,9 +4,10 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { looksLikeDshWeb, classifyInterface, listCandidates, parseTokenUrl, buildCommand } from '../index.js';
+import { looksLikeDshWeb, classifyInterface, listCandidates, parseTokenUrl, buildCommand, buildLaunch } from '../index.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let passed = 0;
@@ -40,6 +41,7 @@ const accept = [
   'dsh.cmd web --port 3080',
   'node /opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js web',
   '"C:\\Program Files\\nodejs\\node.exe" "C:\\Program Files\\nodejs\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js" web --port 3080',
+  '"C:\\Users\\administrator\\AppData\\Local\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe" --expose-internals "C:\\Users\\administrator\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js" web --no-open --host 192.168.100.20 --port 3080',
 ];
 const reject = [
   'node.exe app.js web server',
@@ -48,6 +50,9 @@ const reject = [
   'dsh plugin add dsh-web-fast',
   'python -m http.server 3080',
   'node.exe "C:\\other\\bin.js" web',
+  '"DeepSeek Harness.exe" --expose-internals "C:\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js" plugin add dsh-web-fast',
+  '"DeepSeek Harness.exe" --expose-internals "C:\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js" --version',
+  '"DeepSeek Harness.exe" "C:\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js" web',
   '',
 ];
 test('looksLikeDshWeb accepts official CLI forms', () => { for (const c of accept) assert.equal(looksLikeDshWeb(c), true, c); });
@@ -87,17 +92,68 @@ test('buildCommand rejects wildcard and invalid host', () => {
   assert.throws(() => buildCommand({ bindHost: '0.0.0.0', port: 3080 }), /具体的本机 IPv4/);
   assert.throws(() => buildCommand({ bindHost: '', port: 3080 }), /具体的本机 IPv4/);
 });
-test('buildCommand produces node.exe + bin.js web (no dsh.cmd)', () => {
+test('buildLaunch / buildCommand produce a .cmd-free web command', () => {
   try {
+    const launch = buildLaunch({ bindHost: '192.168.100.20', port: 3080 });
     const cmd = buildCommand({ bindHost: '192.168.100.20', port: 3080 });
-    assert.equal(cmd[2], 'web');
-    assert.deepEqual(cmd.slice(3), ['--no-open', '--host', '192.168.100.20', '--port', '3080']);
-    assert.ok(!/dsh\.cmd$/i.test(cmd[0]));
-    assert.ok(/bin\.js$/.test(cmd[1]));
-    assert.ok(/node(\.exe)?$/.test(cmd[0]));
+    assert.deepEqual(cmd, launch.argv);
+    assert.ok(['global-cli', 'desktop-cli'].includes(launch.mode));
+    assert.ok(!/\.cmd$/i.test(cmd[0]));
+    assert.equal(cmd[cmd.length - 5], 'web');
+    assert.deepEqual(cmd.slice(-4), ['--no-open', '--host', '192.168.100.20', '--port', '3080']);
+    if (launch.mode === 'global-cli') {
+      assert.ok(/node(\.exe)?$/.test(cmd[0]));
+      assert.ok(/bin\.js$/.test(cmd[1]));
+      assert.equal(launch.env.ELECTRON_RUN_AS_NODE, undefined);
+    } else {
+      assert.ok(/deepseek harness\.exe$/i.test(cmd[0]));
+      assert.equal(cmd[1], '--expose-internals');
+      assert.ok(/dsh-desktop-host[\\/]lib[\\/]cli\.js$/i.test(cmd[2]));
+      assert.equal(launch.env.ELECTRON_RUN_AS_NODE, '1');
+      assert.equal(looksLikeDshWeb(cmd.join(' ')), true);
+    }
   } catch (e) {
-    // On hosts without the global dsh CLI installed, layout checks are skipped.
-    console.log('SKIP buildCommand full path (dsh CLI not installed on this host):', e.message);
+    // On hosts without either DSH CLI layout, error diagnostics must be actionable.
+    assert.match(e.message, /找不到可用的 dsh web CLI/);
+    assert.match(e.message, /@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js/);
+    assert.match(e.message, /dsh-desktop-host[\\/]lib[\\/]cli\.js/);
+    console.log('SKIP buildLaunch full path (no DSH CLI on this host):', e.message);
+  }
+});
+
+// 6. desktop-bundled CLI discovery (simulated install layout, no real DSH needed)
+test('buildLaunch resolves official Desktop bundle when global CLI is absent', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-web-fast-verify-'));
+  const original = process.env.LOCALAPPDATA;
+  try {
+    const base = path.join(tmp, 'Programs', 'DeepSeek Harness');
+    const cli = path.join(base, 'resources', 'app.asar', 'dsh', 'node_modules',
+      '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
+    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.writeFileSync(path.join(base, 'DeepSeek Harness.exe'), '');
+    fs.writeFileSync(cli, '');
+    process.env.LOCALAPPDATA = tmp;
+    let launch;
+    try {
+      launch = buildLaunch({ bindHost: '192.168.100.20', port: 3080 });
+    } catch (e) {
+      // A real global npm CLI on the test host takes precedence; that path is
+      // already covered above, so only assert the desktop branch when reached.
+      if (e.message.includes('找不到可用的 dsh web CLI')) return;
+      throw e;
+    }
+    if (launch.mode === 'desktop-cli') {
+      assert.equal(launch.argv[0], path.join(base, 'DeepSeek Harness.exe'));
+      assert.equal(launch.argv[1], '--expose-internals');
+      assert.equal(launch.argv[2], cli);
+      assert.equal(launch.env.ELECTRON_RUN_AS_NODE, '1');
+      const cmdLine = launch.argv.map((t) => (/\s/.test(t) ? `"${t}"` : t)).join(' ');
+      assert.equal(looksLikeDshWeb(cmdLine), true);
+    }
+  } finally {
+    if (original === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = original;
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 

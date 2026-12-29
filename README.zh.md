@@ -16,7 +16,12 @@ https://github.com/summer-sea/dsh-web-fast
 dsh plugin --profile desktop add github:summer-sea/dsh-web-fast
 ```
 
-前置条件：Node.js（含 npm）、Git、pnpm 在 PATH 中生效，且已全局安装 `@deepseek-ai/dsh` CLI；虚机直连 GitHub 若超时，请先配置网络代理。
+前置条件：Node.js（含 npm）、Git、pnpm 在 PATH 中生效；虚机直连 GitHub 若超时，请先配置网络代理。启动 WebUI 时会自动探测以下任一官方 CLI，**无需额外全局安装**：
+
+1. 全局 npm 安装的 `@deepseek-ai/dsh`（`node.exe ...\@deepseek-ai\dsh\lib\bin.js`）；
+2. 官方 DSH 桌面端自带的 CLI（`%LOCALAPPDATA%\Programs\DeepSeek Harness\DeepSeek Harness.exe` + `app.asar` 内的 `dsh-desktop-host\lib\cli.js`，以 `ELECTRON_RUN_AS_NODE=1` 调用）。
+
+两者都没有时，插件会在启动失败原因里列出已探测的全部路径。
 
 ## 使用
 
@@ -27,7 +32,7 @@ dsh plugin --profile desktop add github:summer-sea/dsh-web-fast
    - `198.18.0.1 ｜ Mihomo ｜ ⚠ 代理 / TUN 虚拟网卡（通常不选）`
    - 开启 Clash 全局代理新增网卡后，点「刷新网卡」即可重新枚举。
 3. 默认端口 `3080`，可修改，点「保存设置」。
-4. 点「启动」。插件以隐藏窗口方式直接调用 `node.exe ...\@deepseek-ai\dsh\lib\bin.js web --no-open --host <IP> --port <PORT>`，不经过 `dsh.cmd`，规避 Windows 上 Node 的 `spawn EINVAL`。
+4. 点「启动」。插件以隐藏窗口方式直接调用官方 CLI 的 `web --no-open --host <IP> --port <PORT>`，不经过 `dsh.cmd`，规避 Windows 上 Node 的 `spawn EINVAL`。
 5. 在「访问地址」卡片点「复制地址」或「打开 WebUI」。每次启动 token 都会更新；同一 IP + 端口下已登录的浏览器通常无需重新输入 token，换 IP 或端口需用当前 token 地址登录一次。
 6. 点「停止」结束 WebUI 进程并释放端口；服务运行中改选 IP 后点「重启到新地址」。
 
