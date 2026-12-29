@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-web-fast
+      name: dsh-web-fast
+      config: {}

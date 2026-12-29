@@ -1,0 +1,53 @@
+{
+  "name": "dsh-web-fast",
+  "version": "0.1.0",
+  "description": "Start and manage the official CLI dsh web server from the DSH Desktop sidebar: pick a labelled local IP, copy the token URL, view logs, and stop on uninstall.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/summer-sea/dsh-web-fast.git"
+  },
+  "homepage": "https://github.com/summer-sea/dsh-web-fast#readme",
+  "bugs": {
+    "url": "https://github.com/summer-sea/dsh-web-fast/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "web",
+    "webui",
+    "launcher"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.zh.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}
