@@ -127,11 +127,12 @@ test('buildLaunch resolves official Desktop bundle when global CLI is absent', (
   const original = process.env.LOCALAPPDATA;
   try {
     const base = path.join(tmp, 'Programs', 'DeepSeek Harness');
+    const asar = path.join(base, 'resources', 'app.asar');
     const cli = path.join(base, 'resources', 'app.asar', 'dsh', 'node_modules',
       '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js');
-    fs.mkdirSync(path.dirname(cli), { recursive: true });
+    fs.mkdirSync(path.dirname(asar), { recursive: true });
     fs.writeFileSync(path.join(base, 'DeepSeek Harness.exe'), '');
-    fs.writeFileSync(cli, '');
+    fs.writeFileSync(asar, ''); // cli.js is a virtual path inside app.asar
     process.env.LOCALAPPDATA = tmp;
     let launch;
     try {

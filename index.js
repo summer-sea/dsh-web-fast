@@ -215,7 +215,10 @@ function findDshBinJs(tried = []) {
   return null;
 }
 
-/** Official Desktop installer layout: DeepSeek Harness.exe + app.asar embedded CLI. */
+/** Official Desktop installer layout: DeepSeek Harness.exe + app.asar embedded CLI.
+ *  Note: cliJs lives inside app.asar (an Electron virtual filesystem path), so
+ *  plain fs.existsSync() on it is always false — check the real exe/asar files
+ *  instead and derive the embedded CLI path from the official dsh.cmd layout. */
 function findDesktopCli(tried = []) {
   if (process.platform !== 'win32') return null;
   const env = process.env;
@@ -226,10 +229,11 @@ function findDesktopCli(tried = []) {
   ].filter(Boolean);
   for (const base of bases) {
     const exe = path.join(base, `${DESKTOP_APP}.exe`);
+    const asar = path.join(base, 'resources', 'app.asar');
     const cliJs = path.join(base, DESKTOP_CLI_REL);
     tried.push(cliJs);
     try {
-      if (fs.existsSync(exe) && fs.existsSync(cliJs)) return { exe, cliJs };
+      if (fs.existsSync(exe) && fs.existsSync(asar)) return { exe, cliJs };
     } catch { /* ignore */ }
   }
   return null;
