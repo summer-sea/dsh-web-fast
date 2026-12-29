@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { looksLikeDshWeb, classifyInterface, listCandidates, parseTokenUrl, buildCommand, buildLaunch } from '../index.js';
+import { looksLikeDshWeb, classifyInterface, listCandidates, parseTokenUrl, buildCommand, buildLaunch, extractFailure } from '../index.js';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let passed = 0;
@@ -156,6 +156,29 @@ test('buildLaunch resolves official Desktop bundle when global CLI is absent', (
     else process.env.LOCALAPPDATA = original;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+// 7. failure classification (normal stop logs are never errors; success clears stale errors)
+const errLine = '[2026-12-29T11:10:57.953Z] [ERROR] 启动失败（命令构造）: 找不到 CLI';
+const stopLine = '[2026-12-29T11:55:37.252Z] 停止 WebUI: pid=1724, method=taskkill-force';
+const okLine = '[2026-12-29T11:56:17.940Z] 启动成功: pid=5824, 172.20.221.28:3080';
+const laterErr = '[2026-12-29T12:00:00.000Z] [ERROR] API 异常 POST /dsh-web-fast/api/start: boom';
+test('extractFailure does not treat normal stop log as an error', () => {
+  assert.equal(extractFailure(stopLine), null);
+  assert.equal(extractFailure([okLine, stopLine].join('\n')), null);
+});
+test('extractFailure clears stale errors after a successful start', () => {
+  assert.equal(extractFailure([errLine, stopLine, okLine, stopLine].join('\n')), null);
+});
+test('extractFailure surfaces a genuine error after the last successful start', () => {
+  assert.equal(extractFailure([errLine, okLine, stopLine, laterErr].join('\n')), laterErr);
+});
+test('extractFailure surfaces errors when no successful start has occurred yet', () => {
+  assert.equal(extractFailure(errLine), errLine);
+  assert.equal(extractFailure([errLine, stopLine].join('\n')), errLine);
+});
+test('extractFailure ignores untagged legacy log lines', () => {
+  assert.equal(extractFailure('[2026-12-29T11:10:57.953Z] 启动失败（命令构造）: 找不到 CLI\n' + stopLine), null);
 });
 
 console.log(`\n${passed} checks passed`);

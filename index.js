@@ -29,6 +29,8 @@ const PLUGIN_LOG = path.join(STATE_DIR, 'plugin.log');
 const MAX_PLUGIN_LOG_LINES = 500;
 const MAX_LOG_BYTES = 1_000_000;
 const READY_URL_RE = /^dsh web:\s+(https?:\/\/\S+?\/\?token=\S+)/m;
+const ERROR_PREFIX = '[ERROR] ';
+const START_OK_MARK = '启动成功';
 
 // ---------------------------------------------------------------------------
 // small utilities
@@ -38,7 +40,8 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function logPlugin(message) {
+/** level: 'info' (normal operations) or 'error' (genuine failures / refusals). */
+function logPlugin(message, level = 'info') {
   try {
     fs.mkdirSync(STATE_DIR, { recursive: true });
     const file = path.join(STATE_DIR, 'plugin.log');
@@ -46,10 +49,24 @@ function logPlugin(message) {
     try {
       lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
     } catch { /* first line */ }
-    lines.push(`[${nowIso()}] ${message}`);
+    const tag = level === 'error' ? ERROR_PREFIX : '';
+    lines.push(`[${nowIso()}] ${tag}${message}`);
     if (lines.length > MAX_PLUGIN_LOG_LINES) lines = lines.slice(-MAX_PLUGIN_LOG_LINES);
     fs.writeFileSync(file, lines.join('\n') + '\n', 'utf8');
   } catch { /* never break the plugin because of logging */ }
+}
+
+/** Last genuine error since the last successful start; normal stop logs never qualify. */
+export function extractFailure(logText) {
+  const lines = String(logText ?? '').split(/\r?\n/);
+  let lastSuccess = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes(START_OK_MARK)) lastSuccess = i;
+  }
+  for (let i = lines.length - 1; i > lastSuccess; i--) {
+    if (lines[i].includes(ERROR_PREFIX)) return lines[i];
+  }
+  return null;
 }
 
 function readJson(file, fallback) {
@@ -435,7 +452,7 @@ function appendLogSeparator(host, port) {
     fs.mkdirSync(STATE_DIR, { recursive: true });
     fs.appendFileSync(WEB_LOG, `\n===== [${nowIso()}] start ${host}:${port} =====\n`, 'utf8');
   } catch (e) {
-    logPlugin(`无法写入 WebUI 日志: ${e?.message ?? e}`);
+    logPlugin(`无法写入 WebUI 日志: ${e?.message ?? e}`, 'error');
   }
 }
 
@@ -449,7 +466,7 @@ async function startWeb(cfg, options = {}) {
     launch = buildLaunch(cfg);
   } catch (e) {
     const detail = e?.message ?? String(e);
-    logPlugin(`启动失败（命令构造）: ${detail}`);
+    logPlugin(`启动失败（命令构造）: ${detail}`, 'error');
     return { action: 'start', ok: false, state: 'failed', reason: 'bad-config', detail };
   }
   const cmd = launch.argv;
@@ -459,7 +476,7 @@ async function startWeb(cfg, options = {}) {
   const candidates = listCandidates();
   if (!candidates.some((c) => c.ip === host)) {
     const detail = `IP ${host} 不在当前本机网卡上；请刷新网卡并重新选择`;
-    logPlugin(`启动失败: ${detail}`);
+    logPlugin(`启动失败: ${detail}`, 'error');
     return { action: 'start', ok: false, state: 'failed', reason: 'address-not-local', detail };
   }
 
@@ -475,12 +492,13 @@ async function startWeb(cfg, options = {}) {
       if (url) {
         const state = { pid: listener.pid, bindHost: host, port, url, startedAt: inst.startedAt ?? nowIso() };
         writeJson(INSTANCE_FILE, state);
+        logPlugin(`启动成功: 接管已运行实例 pid=${listener.pid}, ${host}:${port}`);
         return { action: 'start', ok: true, state: 'running', alreadyRunning: true, ...state };
       }
       await stopWeb(cfg, { pid: listener.pid, reason: 'restart-on-host-change' });
     } else {
       const detail = `端口 ${host}:${port} 已被 PID ${listener.pid} 占用（不是可识别的 dsh web），未接管`;
-      logPlugin(detail);
+      logPlugin(detail, 'error');
       return { action: 'start', ok: false, state: 'foreign', reason: 'port-in-use', detail, pid: listener.pid, command };
     }
   }
@@ -491,7 +509,7 @@ async function startWeb(cfg, options = {}) {
     fd = fs.openSync(WEB_LOG, 'a');
   } catch (e) {
     const detail = `无法打开日志文件 ${WEB_LOG}: ${e?.message ?? e}`;
-    logPlugin(detail);
+    logPlugin(detail, 'error');
     return { action: 'start', ok: false, state: 'failed', reason: 'log-open-failed', detail };
   }
 
@@ -507,7 +525,7 @@ async function startWeb(cfg, options = {}) {
   } catch (e) {
     fs.closeSync(fd);
     const detail = `spawn 失败: ${e?.message ?? e}`;
-    logPlugin(detail);
+    logPlugin(detail, 'error');
     return { action: 'start', ok: false, state: 'failed', reason: 'spawn-failed', detail };
   }
   try { child.unref(); } catch { /* ignore */ }
@@ -536,6 +554,7 @@ async function startWeb(cfg, options = {}) {
   if (url) {
     const ready = { pid: state.pid, bindHost: host, port, url, startedAt: state.startedAt };
     writeJson(INSTANCE_FILE, ready);
+    logPlugin(`启动成功: pid=${ready.pid}, ${host}:${port}`);
     return { action: 'start', ok: true, state: 'running', ...ready };
   }
 
@@ -561,7 +580,7 @@ async function stopWeb(cfg, options = {}) {
     command = await commandOfPid(target);
     if (command && !looksLikeDshWeb(command) && target !== inst.pid) {
       const detail = `PID ${target} 命令行不匹配 dsh web，拒绝停止`;
-      logPlugin(detail);
+      logPlugin(detail, 'error');
       return { action: 'stop', ok: false, state: 'foreign', reason: 'pid-mismatch', detail, pid: target };
     }
   } else if (host && port) {
@@ -601,7 +620,7 @@ async function statusOf(cfg) {
   const command = pid || listener?.pid ? await commandOfPid(pid || listener.pid) : '';
   const running = Boolean(listener && (pid === listener.pid || (cfg.allowForeignTakeover && looksLikeDshWeb(command))));
   const current = candidates.find((c) => c.ip === (inst.bindHost ?? cfg.bindHost));
-  const failure = tailText(PLUGIN_LOG).split('\n').filter((l) => /启动失败|停止 WebUI|拒绝/.test(l)).slice(-1)[0] ?? null;
+  const failure = extractFailure(tailText(PLUGIN_LOG));
   return {
     plugin: PLUGIN_ID,
     state: running ? 'running' : 'stopped',
@@ -665,7 +684,7 @@ function fenceOk(req, res) {
       } catch { allowed = false; }
     }
     if (!allowed) {
-      logPlugin(`拒绝跨 origin POST: ${source}`);
+      logPlugin(`拒绝跨 origin POST: ${source}`, 'error');
       sendJson(res, 403, { error: 'cross-origin request refused' });
       return false;
     }
@@ -689,7 +708,7 @@ function mountRoutes(ctx, cfg) {
         await handler(req, res);
       } catch (err) {
         const message = err?.message ?? String(err);
-        logPlugin(`API 异常 ${req.method} ${req.url}: ${message}`);
+        logPlugin(`API 异常 ${req.method} ${req.url}: ${message}`, 'error');
         sendJson(res, 500, { error: message });
       }
     };
@@ -780,7 +799,7 @@ function mountRoutes(ctx, cfg) {
         handler: wrapped(async (req, res) => {
           const body = await readBody(req);
           const which = body?.which === 'plugin' ? PLUGIN_LOG : WEB_LOG;
-          try { fs.writeFileSync(which, '', 'utf8'); } catch (e) { logPlugin(`清空日志失败: ${e?.message ?? e}`); }
+          try { fs.writeFileSync(which, '', 'utf8'); } catch (e) { logPlugin(`清空日志失败: ${e?.message ?? e}`, 'error'); }
           sendJson(res, 200, { ok: true });
         }),
       },
@@ -826,7 +845,7 @@ export function apply(ctx, config) {
     // runs effect disposers on unload, and `disposed` makes it idempotent.
     ctx.effect(() => () => cleanup(), `${PLUGIN_ID}: stop-on-uninstall`);
   } catch (e) {
-    logPlugin(`挂载路由失败: ${e?.message ?? e}`);
+    logPlugin(`挂载路由失败: ${e?.message ?? e}`, 'error');
   }
 
   return cleanup;

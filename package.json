@@ -1,6 +1,6 @@
 {
   "name": "dsh-web-fast",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Start and manage the official CLI dsh web server from the DSH Desktop sidebar: pick a labelled local IP, copy the token URL, view logs, and stop on uninstall.",
   "license": "MIT",
   "type": "module",
