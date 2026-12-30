@@ -29,6 +29,7 @@ const PLUGIN_LOG = path.join(STATE_DIR, 'plugin.log');
 const MAX_PLUGIN_LOG_LINES = 500;
 const MAX_LOG_BYTES = 1_000_000;
 const READY_URL_RE = /^dsh web:\s+(https?:\/\/\S+?\/\?token=\S+)/gm;
+const START_SEPARATOR_RE = /^===== \[[^\]]+\] start \S+ =====$/m;
 
 function urlMatchesHost(url, host) {
   if (!url || !host) return false;
@@ -449,16 +450,20 @@ function saveConfig(patch) {
 }
 
 /**
- * Extract the latest ready URL from dsh web output, optionally restricted to a
- * specific bind host. Historical startup blocks in a persistent log must never
- * supply a stale IP or token for a new instance.
+ * Extract the ready URL from the CURRENT startup block only, optionally
+ * restricted to a specific bind host. The log is persistent across restarts,
+ * so anything before the last `===== [...] start ...` separator belongs to a
+ * previous instance and must never supply a stale IP or token.
  */
 export function parseTokenUrl(text, expectedHost = null) {
+  const raw = String(text ?? '');
+  const parts = raw.split(START_SEPARATOR_RE);
+  const scope = parts.length > 1 ? parts[parts.length - 1] : raw;
   const re = new RegExp(READY_URL_RE.source, 'gm');
   const want = expectedHost ? String(expectedHost).trim().toLowerCase() : null;
   let found = null;
   let m;
-  while ((m = re.exec(String(text ?? ''))) !== null) {
+  while ((m = re.exec(scope)) !== null) {
     const candidate = m[1];
     if (!want) { found = candidate; continue; }
     if (urlMatchesHost(candidate, want)) found = candidate;

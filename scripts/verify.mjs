@@ -94,11 +94,24 @@ const multiStartLog = [
   'dsh web: listening on 172.22.36.152 over plain HTTP; restrict this port to a trusted proxy or network',
   'dsh web: http://172.22.36.152:3080/?token=newtoken',
 ].join('\n');
-test('parseTokenUrl takes the LAST ready URL so historical starts never supply stale IP/token', () => {
+test('parseTokenUrl reads only the last startup block so historical tokens never leak', () => {
   assert.equal(parseTokenUrl(multiStartLog), 'http://172.22.36.152:3080/?token=newtoken');
   assert.equal(parseTokenUrl(multiStartLog, '172.22.36.152'), 'http://172.22.36.152:3080/?token=newtoken');
-  assert.equal(parseTokenUrl(multiStartLog, '172.20.221.28'), 'http://172.20.221.28:3080/?token=oldtoken');
+  assert.equal(parseTokenUrl(multiStartLog, '172.20.221.28'), null);
   assert.equal(parseTokenUrl(multiStartLog, '192.168.100.20'), null);
+});
+const pendingStartLog = [
+  multiStartLog,
+  '===== [2026-12-30T04:15:37.904Z] start 172.22.36.152:3080 =====',
+  'dsh web: listening on 172.22.36.152 over plain HTTP; restrict this port to a trusted proxy or network',
+].join('\n');
+test('parseTokenUrl returns null once a new start separator is written but its token is not out yet', () => {
+  assert.equal(parseTokenUrl(pendingStartLog), null);
+  assert.equal(parseTokenUrl(pendingStartLog, '172.22.36.152'), null);
+  assert.equal(
+    parseTokenUrl(pendingStartLog + '\ndsh web: http://172.22.36.152:3080/?token=fresh', '172.22.36.152'),
+    'http://172.22.36.152:3080/?token=fresh',
+  );
 });
 
 // 5. command construction
