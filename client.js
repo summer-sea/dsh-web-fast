@@ -126,7 +126,8 @@ window.__ModuleLoader__.load({
           setStatus(st);
           setSelectedHost((prev) => {
             if (prev && st.candidates.some((c) => c.ip === prev)) return prev;
-            return st.config.bindHost ?? '';
+            const saved = st.config.bindHost;
+            return saved && st.candidates.some((c) => c.ip === saved) ? saved : '';
           });
           setPort(String(st.config.port ?? 3080));
         } catch (e) {
@@ -263,6 +264,11 @@ window.__ModuleLoader__.load({
               },
             }, '刷新网卡'),
           ),
+          status && status.config.bindHost && status.configHostValid === false
+            ? h('div', { style: S.err },
+                `保存的绑定 IP ${status.config.bindHost} 已不在当前网卡上（重启后动态 IP 可能变化）；请点「刷新网卡」后重新选择，再点「保存设置」或「启动」。`,
+              )
+            : null,
           h('div', { style: S.hint },
             '开启 Clash / 全局代理后会出现新的虚拟网卡（如 Mihomo、TUN），列表已标注网卡名与类型；选好后点「启动」或「保存设置」。服务运行中换 IP 请点「重启到新地址」。',
           ),

@@ -86,6 +86,20 @@ test('parseTokenUrl picks only http(s) ready line', () => {
   assert.equal(parseTokenUrl(sampleLog), 'http://192.168.100.20:3080/?token=abc123def456');
   assert.equal(parseTokenUrl('dsh web: listening on 192.168.100.20 over plain HTTP'), null);
 });
+const multiStartLog = [
+  '===== [2026-12-29T11:54:52.309Z] start 172.20.221.28:3080 =====',
+  'dsh web: listening on 172.20.221.28 over plain HTTP; restrict this port to a trusted proxy or network',
+  'dsh web: http://172.20.221.28:3080/?token=oldtoken',
+  '===== [2026-12-30T04:07:55.815Z] start 172.22.36.152:3080 =====',
+  'dsh web: listening on 172.22.36.152 over plain HTTP; restrict this port to a trusted proxy or network',
+  'dsh web: http://172.22.36.152:3080/?token=newtoken',
+].join('\n');
+test('parseTokenUrl takes the LAST ready URL so historical starts never supply stale IP/token', () => {
+  assert.equal(parseTokenUrl(multiStartLog), 'http://172.22.36.152:3080/?token=newtoken');
+  assert.equal(parseTokenUrl(multiStartLog, '172.22.36.152'), 'http://172.22.36.152:3080/?token=newtoken');
+  assert.equal(parseTokenUrl(multiStartLog, '172.20.221.28'), 'http://172.20.221.28:3080/?token=oldtoken');
+  assert.equal(parseTokenUrl(multiStartLog, '192.168.100.20'), null);
+});
 
 // 5. command construction
 test('buildCommand rejects wildcard and invalid host', () => {

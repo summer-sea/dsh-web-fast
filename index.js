@@ -28,7 +28,13 @@ const PLUGIN_LOG = path.join(STATE_DIR, 'plugin.log');
 
 const MAX_PLUGIN_LOG_LINES = 500;
 const MAX_LOG_BYTES = 1_000_000;
-const READY_URL_RE = /^dsh web:\s+(https?:\/\/\S+?\/\?token=\S+)/m;
+const READY_URL_RE = /^dsh web:\s+(https?:\/\/\S+?\/\?token=\S+)/gm;
+
+function urlMatchesHost(url, host) {
+  if (!url || !host) return false;
+  try { return new URL(url).hostname.toLowerCase() === String(host).toLowerCase(); }
+  catch { return false; }
+}
 const ERROR_PREFIX = '[ERROR] ';
 const START_OK_MARK = '启动成功';
 
@@ -442,9 +448,22 @@ function saveConfig(patch) {
   return cfg;
 }
 
-export function parseTokenUrl(text) {
-  const m = String(text ?? '').match(READY_URL_RE);
-  return m ? m[1] : null;
+/**
+ * Extract the latest ready URL from dsh web output, optionally restricted to a
+ * specific bind host. Historical startup blocks in a persistent log must never
+ * supply a stale IP or token for a new instance.
+ */
+export function parseTokenUrl(text, expectedHost = null) {
+  const re = new RegExp(READY_URL_RE.source, 'gm');
+  const want = expectedHost ? String(expectedHost).trim().toLowerCase() : null;
+  let found = null;
+  let m;
+  while ((m = re.exec(String(text ?? ''))) !== null) {
+    const candidate = m[1];
+    if (!want) { found = candidate; continue; }
+    if (urlMatchesHost(candidate, want)) found = candidate;
+  }
+  return found;
 }
 
 function appendLogSeparator(host, port) {
@@ -488,7 +507,7 @@ async function startWeb(cfg, options = {}) {
     const recognized = looksLikeDshWeb(command);
     if (inst.pid === listener.pid || (cfg.allowForeignTakeover && recognized)) {
       const log = tailText(WEB_LOG);
-      const url = parseTokenUrl(log);
+      const url = parseTokenUrl(log, host);
       if (url) {
         const state = { pid: listener.pid, bindHost: host, port, url, startedAt: inst.startedAt ?? nowIso() };
         writeJson(INSTANCE_FILE, state);
@@ -545,7 +564,7 @@ async function startWeb(cfg, options = {}) {
   while (Date.now() < deadline) {
     if (spawnError) break;
     const log = tailText(WEB_LOG);
-    url = parseTokenUrl(log);
+    url = parseTokenUrl(log, host);
     if (url) break;
     if (exitInfo) break;
     await new Promise((r) => setTimeout(r, 350));
@@ -620,12 +639,14 @@ async function statusOf(cfg) {
   const command = pid || listener?.pid ? await commandOfPid(pid || listener.pid) : '';
   const running = Boolean(listener && (pid === listener.pid || (cfg.allowForeignTakeover && looksLikeDshWeb(command))));
   const current = candidates.find((c) => c.ip === (inst.bindHost ?? cfg.bindHost));
+  const configHostValid = Boolean(cfg.bindHost) && candidates.some((c) => c.ip === cfg.bindHost);
   const failure = extractFailure(tailText(PLUGIN_LOG));
   return {
     plugin: PLUGIN_ID,
     state: running ? 'running' : 'stopped',
     config: { bindHost: cfg.bindHost, port: cfg.port, allowForeignTakeover: cfg.allowForeignTakeover },
-    instance: { ...inst, running },
+    instance: { ...inst, url: urlMatchesHost(inst.url, inst.bindHost) ? inst.url : null, running },
+    configHostValid,
     currentInterface: current ? { name: current.name, tag: current.tag, ip: current.ip } : null,
     listener: listener ?? null,
     command,
